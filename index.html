@@ -1,0 +1,251 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Team Chat</title>
+<style>
+  :root { --bg:#f6f6f4; --panel:#fff; --side:#efeee9; --text:#1d1d1b; --muted:#77756f; --line:#e2e0da;
+          --me:#e8f0fe; --sys:#fff6db; --accent:#2f6fdb; --err:#c0392b; --ok:#2e8b57; --sel:#dfe8fb; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#17181a; --panel:#202124; --side:#1b1c1e; --text:#e8e6e1; --muted:#9a978f; --line:#34353a;
+            --me:#1f2c44; --sys:#3a3320; --accent:#7aa7ff; --err:#ff7b6b; --ok:#6fd39b; --sel:#26324a; }
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:15px/1.45 "Segoe UI", system-ui, sans-serif;
+         height:100vh; display:flex; }
+  aside { width:240px; flex-shrink:0; background:var(--side); border-right:1px solid var(--line);
+          display:flex; flex-direction:column; }
+  aside .top { padding:10px; border-bottom:1px solid var(--line); display:flex; gap:6px; align-items:center; }
+  aside .top b { flex:1; }
+  #new { border:1px solid var(--line); background:var(--panel); color:var(--accent); border-radius:6px;
+         padding:3px 10px; cursor:pointer; font-weight:600; }
+  #chats { flex:1; overflow-y:auto; padding:6px; }
+  .chat { padding:7px 9px; border-radius:6px; cursor:pointer; margin-bottom:2px; }
+  .chat:hover { background:var(--panel); }
+  .chat.sel { background:var(--sel); }
+  .chat .t { font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .chat .s { font-size:12px; color:var(--muted); }
+  .chat .busy { color:var(--accent); }
+  main { flex:1; display:flex; flex-direction:column; min-width:0; }
+  header { padding:10px 16px; border-bottom:1px solid var(--line); background:var(--panel);
+           display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+  header b { font-size:16px; cursor:text; }
+  .tool { border:0; background:transparent; color:var(--muted); cursor:pointer; font-size:14px; padding:2px 4px; }
+  .tool:hover { color:var(--text); }
+  #settings { display:none; padding:10px 16px; border-bottom:1px solid var(--line); background:var(--panel);
+              gap:14px; flex-wrap:wrap; align-items:center; font-size:13px; }
+  #settings.open { display:flex; }
+  #settings label { display:flex; gap:6px; align-items:center; }
+  #settings input { padding:4px 6px; border:1px solid var(--line); border-radius:5px; background:var(--bg);
+                    color:var(--text); font:inherit; width:190px; }
+  #settings select { padding:4px 6px; border:1px solid var(--line); border-radius:5px; background:var(--bg);
+                     color:var(--text); font:inherit; }
+  #settings button { padding:4px 12px; border:0; border-radius:5px; background:var(--accent); color:#fff; cursor:pointer; }
+  .model { font-size:11px; color:var(--muted); }
+  .agent { font-size:13px; color:var(--muted); margin-right:14px; white-space:nowrap; }
+  .dot { display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:5px; background:var(--muted); }
+  .idle .dot { background:var(--ok); } .thinking .dot { background:var(--accent); animation:pulse 1s infinite; }
+  .error .dot { background:var(--err); } .off { opacity:.5; }
+  @keyframes pulse { 50% { opacity:.25; } }
+  #log { flex:1; overflow-y:auto; padding:16px; display:flex; flex-direction:column; gap:10px; }
+  .empty { color:var(--muted); text-align:center; margin-top:40px; }
+  .msg { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:8px 12px; max-width:900px; }
+  .msg.human { background:var(--me); align-self:flex-end; }
+  .msg.system { background:var(--sys); font-size:13px; }
+  .meta { font-size:12px; color:var(--muted); margin-bottom:3px; }
+  .meta .who { font-weight:600; color:var(--text); }
+  .body { white-space:pre-wrap; word-wrap:break-word; }
+  .body code { background:rgba(127,127,127,.15); padding:0 3px; border-radius:3px; font-family:Consolas, monospace; font-size:13px; }
+  .body pre { background:rgba(127,127,127,.12); padding:8px; border-radius:6px; overflow-x:auto; white-space:pre; }
+  .mention { color:var(--accent); font-weight:600; }
+  footer { border-top:1px solid var(--line); background:var(--panel); padding:10px 16px; }
+  .chips { display:flex; gap:6px; margin-bottom:6px; flex-wrap:wrap; }
+  .chips button { border:1px solid var(--line); background:transparent; color:var(--accent); border-radius:12px;
+                  padding:2px 10px; cursor:pointer; font-size:13px; }
+  .row { display:flex; gap:8px; }
+  textarea { flex:1; resize:vertical; min-height:60px; max-height:40vh; padding:8px; border-radius:6px;
+             border:1px solid var(--line); background:var(--bg); color:var(--text); font:inherit; }
+  #send { padding:0 18px; border:0; border-radius:6px; background:var(--accent); color:#fff; font-weight:600; cursor:pointer; }
+  .hint { font-size:12px; color:var(--muted); margin-top:4px; }
+  @media (max-width:700px) {
+    body { flex-direction:column; }
+    aside { width:auto; max-height:30vh; border-right:0; border-bottom:1px solid var(--line); }
+  }
+</style>
+</head>
+<body>
+<aside>
+  <div class="top"><b>Чаты</b><button id="new" title="Новый чат">+ Новый</button></div>
+  <div id="chats"></div>
+</aside>
+<main>
+  <header><b id="title"></b>
+    <button class="tool" id="rename" title="Переименовать чат">✎</button>
+    <button class="tool" id="gear" title="Модели агентов в этом чате">⚙</button>
+    <button class="tool" id="delete" title="Удалить чат">🗑</button>
+    <span id="agents"></span></header>
+  <div id="settings"></div>
+  <div id="log"></div>
+  <footer>
+    <div class="chips" id="chips"></div>
+    <div class="row">
+      <textarea id="text" placeholder="Сообщение. @Имя вызывает агента, @all — всех."></textarea>
+      <button id="send">Отправить</button>
+    </div>
+    <div class="hint">Enter — отправить, Shift+Enter — новая строка. Чаты независимы: агенты в одном чате не видят другие. Агенты читают весь проект; где им можно писать, задаётся в ⚙ (по умолчанию TeamFolder).</div>
+  </footer>
+</main>
+<script>
+let chats = [], agents = {}, models = {}, efforts = {}, scopes = {}, human = "Viktor", current = null, lastId = 0;
+const log = document.getElementById("log"), text = document.getElementById("text");
+
+function store(k, v) { try { v === undefined ? (v = localStorage.getItem(k)) : localStorage.setItem(k, v); } catch (e) { v = null; } return v; }
+function esc(s) { return s.replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])); }
+function render(s) {
+  const parts = s.split(/```[a-zA-Z0-9]*\n?/);
+  return parts.map((p, i) => i % 2 ? "<pre>" + esc(p) + "</pre>" :
+    esc(p).replace(/`([^`\n]+)`/g, "<code>$1</code>")
+          .replace(/\*\*([^*\n]+)\*\*/g, "<b>$1</b>")
+          .replace(/(^|\s)(@[\wа-яё]+)/gi, '$1<span class="mention">$2</span>')).join("");
+}
+function add(m) {
+  const e = log.querySelector(".empty"); if (e) e.remove();
+  const d = document.createElement("div");
+  d.className = "msg " + (m.kind === "system" ? "system" : m.author === human ? "human" : "agent");
+  d.innerHTML = '<div class="meta"><span class="who">' + esc(m.author) + "</span> · " + esc(m.ts) +
+                " · #" + m.id + '</div><div class="body">' + render(m.text) + "</div>";
+  log.appendChild(d);
+}
+function drawChats() {
+  const box = document.getElementById("chats");
+  box.innerHTML = "";
+  chats.forEach(c => {
+    const d = document.createElement("div");
+    d.className = "chat" + (c.id === current ? " sel" : "");
+    d.innerHTML = '<div class="t">' + esc(c.title) + '</div><div class="s">' +
+      (c.busy ? '<span class="busy">● агенты думают</span>' : (c.count ? c.count + " сообщ. · " + esc(c.last_ts.slice(5, 16)) : "пусто")) + "</div>";
+    d.onclick = () => select(c.id);
+    box.appendChild(d);
+  });
+  const cur = chats.find(c => c.id === current);
+  document.getElementById("title").textContent = cur ? cur.title : "";
+}
+function drawChips() {
+  const chips = document.getElementById("chips");
+  if (chips.childElementCount) return;
+  ["all"].concat(Object.keys(agents).filter(n => agents[n])).forEach(n => {
+    const b = document.createElement("button");
+    b.textContent = "@" + n;
+    b.onclick = () => { text.value += (text.value && !/\s$/.test(text.value) ? " " : "") + "@" + n + " "; text.focus(); };
+    chips.appendChild(b);
+  });
+}
+async function loadChats() {
+  const j = await (await fetch("/api/chats")).json();
+  chats = j.chats; agents = j.agents; human = j.human; models = j.models || {}; efforts = j.efforts || {}; scopes = j.write_scopes || {};
+  if (!chats.find(c => c.id === current)) {
+    const saved = store("teamchat.current");
+    current = chats.find(c => c.id === saved) ? saved : (chats[0] && chats[0].id);
+    lastId = 0; log.innerHTML = "";
+  }
+  drawChats(); drawChips();
+}
+async function loadMessages() {
+  if (!current) return;
+  const chat = current;
+  const j = await (await fetch("/api/messages?chat=" + encodeURIComponent(chat) + "&after=" + lastId)).json();
+  if (chat !== current) return;
+  const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 60;
+  if (!lastId && !j.messages.length && !log.childElementCount)
+    log.innerHTML = '<div class="empty">Новый чат. Напиши вопрос и позови агентов через @.</div>';
+  j.messages.forEach(m => { add(m); lastId = m.id; });
+  if (j.messages.length && atBottom) log.scrollTop = log.scrollHeight;
+  const curChat = chats.find(c => c.id === current);
+  document.getElementById("agents").innerHTML = (curChat && scopes[curChat.write] ?
+    '<span class="agent"><span class="model">запись: ' + esc(scopes[curChat.write]) + "</span></span>" : "") +
+    Object.keys(agents).map(n => {
+    if (!agents[n]) return '<span class="agent off"><span class="dot"></span>' + n + " (не подключён)</span>";
+    const st = j.status[n];
+    const label = st.state === "thinking" ? "думает с " + st.since.slice(11) : st.state === "error" ? "ошибка" : "свободен";
+    const cur = chats.find(c => c.id === current), m = cur && cur.models[n], e = cur && cur.efforts[n];
+    return '<span class="agent ' + st.state + '"><span class="dot"></span>' + n + " — " + label +
+           ' <span class="model">(' + esc(m || "модель по умолчанию") + (e ? ", " + esc(e) : "") + ")</span></span>";
+  }).join("");
+}
+async function poll() {
+  try { await loadChats(); await loadMessages(); }
+  catch (e) { document.getElementById("agents").textContent = "сервер не отвечает"; }
+}
+async function select(id) {
+  current = id; lastId = 0; log.innerHTML = ""; store("teamchat.current", id); settings.classList.remove("open");
+  drawChats(); await loadMessages(); log.scrollTop = log.scrollHeight; text.focus();
+}
+async function post(url, body) {
+  const r = await fetch(url, {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body)});
+  return r.json();
+}
+document.getElementById("new").onclick = async () => {
+  const title = (prompt("Тема нового чата:") || "").trim();
+  if (!title) return;
+  const c = await post("/api/chats", {title});
+  await loadChats(); await select(c.id);
+};
+document.getElementById("rename").onclick = async () => {
+  const cur = chats.find(c => c.id === current); if (!cur) return;
+  const title = (prompt("Новое название чата:", cur.title) || "").trim();
+  if (!title || title === cur.title) return;
+  await post("/api/chats", {id: current, title}); await loadChats();
+};
+document.getElementById("delete").onclick = async () => {
+  const cur = chats.find(c => c.id === current); if (!cur) return;
+  if (!confirm("Удалить чат «" + cur.title + "»? Он уйдёт в data/deleted, вернуть можно вручную.")) return;
+  const r = await post("/api/chats/delete", {id: current});
+  if (r.error) return alert(r.error);
+  current = null; store("teamchat.current", ""); await poll();
+};
+const settings = document.getElementById("settings");
+function drawSettings() {
+  const cur = chats.find(c => c.id === current); if (!cur) return;
+  settings.innerHTML = Object.keys(models).map(n =>
+    '<label>' + n + ' <input data-agent="' + n + '" list="models-' + n + '" placeholder="по умолчанию" value="' +
+    esc(cur.models[n] || "") + '"><datalist id="models-' + n + '">' +
+    models[n].map(m => '<option value="' + esc(m) + '">').join("") + "</datalist>" +
+    '<select data-effort="' + n + '" title="Глубина рассуждений"><option value="">глубина: по умолчанию</option>' +
+    (efforts[n] || []).map(e => '<option value="' + esc(e) + '"' + (cur.efforts[n] === e ? " selected" : "") +
+                                 ">глубина: " + esc(e) + "</option>").join("") + "</select></label>").join("") +
+    '<label>Запись агентов <select data-write title="Где агенты этого чата могут менять файлы">' +
+    Object.keys(scopes).map(k => '<option value="' + k + '"' + (cur.write === k ? " selected" : "") + ">" +
+                                  esc(scopes[k]) + "</option>").join("") + "</select></label>" +
+    '<button id="save-models">Сохранить</button><span class="model">Пусто = как по умолчанию у агента. Действует только в этом чате.</span>';
+  document.getElementById("save-models").onclick = async () => {
+    const m = {}, e = {};
+    settings.querySelectorAll("input[data-agent]").forEach(i => m[i.dataset.agent] = i.value.trim());
+    settings.querySelectorAll("select[data-effort]").forEach(s => e[s.dataset.effort] = s.value);
+    const w = settings.querySelector("select[data-write]");
+    const r = await post("/api/chats/models", {id: current, models: m, efforts: e, write: w ? w.value : null});
+    if (r.error) return alert(r.error);
+    settings.classList.remove("open"); await poll();
+  };
+}
+document.getElementById("gear").onclick = () => {
+  if (settings.classList.toggle("open")) drawSettings();
+};
+async function send() {
+  const t = text.value.trim();
+  if (!t || !current) return;
+  text.value = "";
+  await post("/api/send", {chat: current, text: t});
+  await poll();
+  log.scrollTop = log.scrollHeight;
+}
+document.getElementById("send").onclick = send;
+// Enter sends, Shift+Enter is a new line (the textarea's default).
+text.addEventListener("keydown", e => {
+  if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
+});
+poll().then(() => log.scrollTop = log.scrollHeight);
+setInterval(poll, 2000);
+</script>
+</body>
+</html>
