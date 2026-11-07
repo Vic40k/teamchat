@@ -76,3 +76,7 @@ Enter отправляет сообщение, Shift+Enter переносит с
 
 Переписка хранится в `data/chats/<id>/`: `meta.json`, `messages.jsonl` и `state.json` (id сессий агентов).
 Папка `data/` в git не попадает.
+
+## Лицензия
+
+MIT, см. [LICENSE](LICENSE).
