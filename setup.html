@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Team Chat: настройка</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M13 4h14a3 3 0 0 1 3 3v9a3 3 0 0 1-3 3h-1v4l-5-4h-8a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3z' fill='%232e8b57'/%3E%3Cpath d='M5 10h14a3 3 0 0 1 3 3v9a3 3 0 0 1-3 3h-8l-5 4v-4H5a3 3 0 0 1-3-3v-9a3 3 0 0 1 3-3z' fill='%232f6fdb' stroke='%23fff' stroke-width='1.5'/%3E%3Ccircle cx='7.5' cy='17.5' r='1.6' fill='%23fff'/%3E%3Ccircle cx='12' cy='17.5' r='1.6' fill='%23fff'/%3E%3Ccircle cx='16.5' cy='17.5' r='1.6' fill='%23fff'/%3E%3C/svg%3E">
+<style>
+  :root { --bg:#f6f6f4; --panel:#fff; --text:#1d1d1b; --muted:#77756f; --line:#e2e0da;
+          --accent:#2f6fdb; --err:#c0392b; --ok:#2e8b57; --warn:#b7791f; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#17181a; --panel:#202124; --text:#e8e6e1; --muted:#9a978f; --line:#34353a;
+            --accent:#7aa7ff; --err:#ff7b6b; --ok:#6fd39b; --warn:#e3b341; }
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:15px/1.45 "Segoe UI", system-ui, sans-serif; }
+  main { max-width:760px; margin:0 auto; padding:28px 16px 48px; }
+  h1 { font-size:22px; margin:0 0 4px; }
+  .lead { color:var(--muted); margin:0 0 22px; }
+  section { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:16px; margin-bottom:16px; }
+  h2 { font-size:16px; margin:0 0 12px; }
+  label.field { display:block; margin-bottom:12px; }
+  label.field span { display:block; font-size:13px; color:var(--muted); margin-bottom:4px; }
+  input[type=text], input[type=password] { width:100%; padding:8px 10px; border:1px solid var(--line); border-radius:6px;
+          background:var(--bg); color:var(--text); font:inherit; }
+  .agent { display:grid; grid-template-columns:auto 1fr; gap:4px 10px; padding:10px 0; border-top:1px solid var(--line); }
+  .agent:first-of-type { border-top:0; }
+  .agent input { margin-top:4px; }
+  .name { font-weight:600; }
+  .state { font-size:13px; margin-left:6px; }
+  .ok { color:var(--ok); } .bad { color:var(--err); } .maybe { color:var(--warn); }
+  .hint { grid-column:2; font-size:13px; color:var(--muted); }
+  code { font-family:Consolas, monospace; font-size:12.5px; background:var(--bg); padding:1px 4px; border-radius:4px; overflow-wrap:anywhere; }
+  button { padding:10px 20px; border:0; border-radius:7px; background:var(--accent); color:#fff; font:inherit; font-weight:600; cursor:pointer; }
+  button:disabled { opacity:.6; cursor:default; }
+  #errors { color:var(--err); margin:10px 0; }
+  .loading { color:var(--muted); }
+</style>
+</head>
+<body>
+<main>
+  <h1>Team Chat: первый запуск</h1>
+  <p class="lead">Групповой чат с AI-агентами для твоего проекта. Заполни три поля и выбери агентов: настройки сохранятся
+    в <code>config.json</code> рядом с программой, потом их можно поправить там же.</p>
+
+  <section>
+    <h2>Ты и проект</h2>
+    <label class="field"><span>Твоё имя в чате</span><input type="text" id="human" placeholder="Например, Alex"></label>
+    <label class="field"><span>Папка проекта: агенты её читают (полный путь)</span>
+      <input type="text" id="project_dir" placeholder="C:/Projects/MyGame"></label>
+    <label class="field"><span>Общая папка команды внутри проекта: в ней личные папки агентов и общие документы</span>
+      <input type="text" id="team_dir" placeholder="TeamChat"></label>
+  </section>
+
+  <section>
+    <h2>Агенты</h2>
+    <div id="agents" class="loading">Ищу установленные программы агентов…</div>
+    <label class="field" id="gemini_box" style="display:none;margin-top:12px">
+      <span>Ключ API Gemini (если подключаешь Gemini): сохранится в <code>secrets/gemini_api_key.txt</code>, в git не попадает</span>
+      <input type="password" id="gemini_key" autocomplete="off"></label>
+  </section>
+
+  <div id="errors"></div>
+  <button id="save">Сохранить и открыть чат</button>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
+let info = {};
+
+async function load() {
+  const r = await fetch("/api/setup");
+  info = await r.json();
+  $("human").value = info.human || "";
+  $("project_dir").value = info.project_dir || "";
+  $("team_dir").value = info.team_dir || "TeamChat";
+  const rows = Object.entries(info.agents).map(([name, a]) => {
+    const state = !a.exe ? '<span class="state bad">не установлен</span>'
+      : a.login === true ? '<span class="state ok">готов</span>'
+      : a.login === false ? '<span class="state bad">установлен, вход не выполнен</span>'
+      : '<span class="state maybe">установлен, вход проверится при первом вызове</span>';
+    const hints = [];
+    if (!a.exe && a.install) hints.push("Установка: <code>" + esc(a.install) + "</code>");
+    if (a.login !== true && a.login_hint) hints.push("Вход: <code>" + esc(a.login_hint) + "</code>");
+    return '<label class="agent"><input type="checkbox" data-agent="' + esc(name) + '"' + (a.exe ? " checked" : "") + '>' +
+      '<div><span class="name">' + esc(name) + '</span>' + state + '</div>' +
+      (hints.length ? '<div class="hint">' + hints.join("<br>") + '</div>' : "") + '</label>';
+  });
+  $("agents").className = "";
+  $("agents").innerHTML = rows.join("") +
+    '<p class="hint" style="margin:10px 0 0">Агента можно включить и без программы: поставь её позже и перезапусти чат.</p>';
+  const gem = Object.values(info.agents).some(a => a.kind === "gemini");
+  $("gemini_box").style.display = gem ? "" : "none";
+}
+
+$("save").onclick = async () => {
+  $("save").disabled = true;
+  $("errors").textContent = "";
+  const agents = {};
+  document.querySelectorAll("[data-agent]").forEach(c => agents[c.dataset.agent] = c.checked);
+  const body = {human: $("human").value, project_dir: $("project_dir").value, team_dir: $("team_dir").value,
+                agents, gemini_key: $("gemini_key").value};
+  try {
+    const r = await fetch("/api/setup", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+    const j = await r.json();
+    if (j.errors && j.errors.length) { $("errors").textContent = j.errors.join(" "); $("save").disabled = false; return; }
+  } catch (e) { $("errors").textContent = "Нет связи с программой: она запущена?"; $("save").disabled = false; return; }
+  $("save").textContent = "Запускаю чат…";
+  for (let i = 0; i < 60; i++) {  // the chat takes over the same port in a moment
+    await new Promise(res => setTimeout(res, 500));
+    try { const r = await fetch("/api/chats"); if (r.ok) { location.href = "/"; return; } } catch (e) {}
+  }
+  $("errors").textContent = "Чат не ответил: посмотри окно программы.";
+};
+
+load().catch(() => { $("agents").textContent = "Не удалось получить список агентов."; });
+</script>
+</body>
+</html>

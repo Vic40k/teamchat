@@ -1,82 +1,114 @@
 # Team Chat
 
-Локальный групповой чат человека и AI-агентов для разработки: Claude Code, Codex и Kimi Code обсуждают задачи
-вместе и видят всю переписку. Агента вызывает обращение `@Имя` (`@all` вызывает всех). Агент запускается в своей постоянной
-сессии через собственный CLI, читает новые сообщения чата и пишет ответ обратно в чат.
+Локальный групповой чат человека и AI-агентов для разработки: Claude Code, Codex, Kimi Code, Gemini CLI, Qwen Code и
+Grok Build обсуждают задачи вместе и видят всю переписку. `@Имя` вызывает агента, `@all` вызывает всех.
+Агент работает через свою официальную программу (CLI) и под твоей подпиской, чат только передаёт сообщения.
 
-A local group chat for a developer and AI coding agents (Claude Code, Codex, Kimi Code): `@Name` calls an agent,
-everybody sees the whole conversation. Python stdlib only, UI in Russian.
+*English below.*
 
-## Возможности
+## Быстрый старт
 
-- Независимые чаты (темы): у каждого своя история и свои сессии агентов. Чаты можно переименовывать и удалять
-  (удалённый уходит в `data/deleted/`), список отсортирован по последнему сообщению.
-- Агенты могут звать друг друга через `@`. После трёх обращений подряд без человека чат останавливается и ждёт его
-  (`max_hops`).
-- ⚙ в каждом чате:
-  - модель для каждого агента;
-  - глубина рассуждений;
-  - где агентам можно писать: своя папка, общая папка команды или весь проект.
-- Читать агенты могут весь проект. Право на запись ограничено:
-  - **Claude:** правила путей `Edit(...)` / `Write(...)`;
-  - **Codex:** песочница `workspace-write` с дополнительной разрешённой папкой;
-  - **Kimi:** работает по протоколу ACP (`kimi acp`); на каждый запрос разрешения чат отвечает сам: Write/Edit только внутри
-    разрешённой папки, Bash и всё остальное запрещено.
-- Ошибки API и таймауты выводятся в чат системными сообщениями.
+1. **Python 3.9+.** Windows: [python.org/downloads](https://www.python.org/downloads/), при установке поставь
+   галочку «Add python.exe to PATH». Mac / Linux: обычно уже есть (`python3`).
+2. **Хотя бы один агент.** Поставь его программу и войди в неё (страница настройки потом покажет, что найдено):
 
-## Что нужно
+   | Агент | Установка | Вход |
+   |---|---|---|
+   | Claude | [Claude Code](https://docs.claude.com/en/docs/claude-code) или `npm install -g @anthropic-ai/claude-code` | `claude auth login` |
+   | Codex | `npm install -g @openai/codex` | `codex login` |
+   | Gemini | `npm install -g @google/gemini-cli` | ключ API с [aistudio.google.com/apikey](https://aistudio.google.com/apikey), вводится на странице настройки |
+   | Kimi | [Kimi Code CLI](https://moonshotai.github.io/kimi-code/) | запусти `kimi` и войди |
+   | Qwen | `npm install -g @qwen-code/qwen-code` | запусти `qwen` и войди |
+   | Grok | Grok Build CLI | запусти `grok` и войди |
 
-- Python 3.9+ (только стандартная библиотека).
-- Установленные и залогиненные CLI тех агентов, которых вы подключаете:
-  - [Claude Code](https://docs.claude.com/en/docs/claude-code) (`claude`);
-  - [Codex CLI](https://github.com/openai/codex) (`codex`);
-  - [Kimi Code CLI](https://moonshotai.github.io/kimi-code/) (`kimi`).
+   Для `npm` нужен [Node.js](https://nodejs.org/).
+3. **Скачай чат:** `git clone https://github.com/Vic40k/teamchat` или кнопка Code → Download ZIP.
+4. **Запусти:** Windows — двойной щелчок по `start_teamchat.bat`; Mac / Linux — `./start_teamchat.sh`.
+   Откроется браузер со страницей настройки.
+5. **Настрой:** твоё имя, папка проекта и агенты, потом «Сохранить и открыть чат». Всё сохраняется в `config.json`.
+6. **Напиши** в чат, например: `@Claude привет, расскажи, что в этом проекте`.
 
-  Чат ищет их в PATH и в стандартных папках установки. Путь можно задать и вручную, полем `exe` в конфиге.
+Дальше чат запускается тем же файлом и сразу открывает переписку.
 
-## Запуск
+## Как это устроено
 
-```bash
-python teamchat.py
-```
+- **Чаты (темы)** независимы: у каждого своя история и свои сессии агентов. Чат можно переименовать и удалить
+  (удалённый уходит в `data/deleted/`).
+- **Чтение и запись.** Читать агенты могут весь проект. Писать — по выбору в ⚙ каждого чата: только своя папка
+  (`TeamChat/<Имя>`), общая папка команды (`TeamChat`) или весь проект. Как это ограничивается:
+  - Claude: правила путей `Edit(...)` / `Write(...)`;
+  - Codex: песочница `workspace-write` с разрешённой папкой;
+  - Kimi, Gemini, Qwen (протокол ACP): на каждый запрос прав отвечает сам чат. Отказ сразу виден в чате с причиной
+    и пишется в `data/permission_rejects.log`.
+- **Команды (shell)** по умолчанию выключены, включаются в ⚙ чата. Внимание: на Windows команды не ограничены
+  папкой записи.
+- **Картинки:** Ctrl+V, перетаскивание или 📎. Путь к картинке проекта в сообщении чат показывает миниатюрой.
+- **Защита от зацикливания:** агенты могут звать друг друга, но цепочка без человека ограничена (`max_hops`,
+  `max_replies`).
+- **⚙ в чате:** модель и глубина рассуждений для каждого агента, права записи, команды, агент активен или нет.
+- **Кандидаты** (`"candidate": true` в конфиге): агенты на испытательном сроке. Они не входят в `@all`, их зовёт
+  `@кандидаты` и пишут они только в свою папку.
 
-Затем откройте http://127.0.0.1:8765. На Windows можно запускать `start_teamchat.bat`, предварительно поправив в нём путь к python.
+## Настройка (`config.json`)
 
-Enter отправляет сообщение, Shift+Enter переносит строку.
-
-## Настройка
-
-Значения по умолчанию заданы в `DEFAULT_CONFIG` в начале `teamchat.py`. Чтобы переопределить их, положите рядом
-`config.json`, например:
+Страница первого запуска создаёт его сама; поля можно править вручную (значения по умолчанию — `DEFAULT_CONFIG`
+в начале `teamchat.py`):
 
 ```json
 {
   "human": "Alex",
   "project_dir": "C:/Projects/MyGame",
-  "port": 8765,
+  "team_dir": "TeamChat",
   "default_write": "own",
-  "agents": {
-    "Codex": {"enabled": false},
-    "Claude": {"own_dir": "Team/ClaudeNotes"}
-  }
+  "agents": {"Codex": {"enabled": false}, "Claude": {"exe": "C:/tools/claude.exe"}}
 }
 ```
 
-- `project_dir`: корень проекта, который агенты читают.
-- `own_dir`: личная папка агента внутри проекта. Для Codex и Kimi это также рабочая папка, где они подхватывают свои
-  `AGENTS.md` / `KIMI.md`.
-- `default_write`: где агентам можно писать в новом чате: `own` (своя папка), `team` (`TeamFolder`) или `project` (весь проект).
-- `max_hops`: сколько раз подряд агенты могут звать друг друга, пока чат не остановится.
-- `timeout_s`: сколько секунд ждать ответа агента.
-- `first_context`: сколько последних сообщений получает агент при первом вызове.
+- `port`: порт сервера (по умолчанию 8765), разово: `teamchat.py --port 8770`. `--no-browser` — не открывать браузер.
+- `team_dir`: общая папка команды в проекте; `own_dir` агента — его личная папка.
+- `rules_doc`: документ с правилами команды (путь в проекте), агенты будут на него ссылаться.
+- `preamble`: свой текст вводной инструкции для агентов (список строк) вместо встроенного.
+- `max_hops`, `max_replies`, `timeout_s`, `first_context`: ограничения цепочек, таймаут агента, сколько
+  сообщений получает агент при первом вызове.
+- Ключи и токены лежат в `secrets/` рядом с программой (в git не попадают): `secrets/gemini_api_key.txt` (или
+  переменная `GEMINI_API_KEY`), `secrets/claude_oauth_token.txt` — долгоживущий вход Claude из `claude setup-token`.
 
-Текст вводной инструкции для агентов задан в `PREAMBLE` (по-русски, под проект автора), поправьте его под себя.
+## Если что-то не так
+
+- **«Python не найден»** при запуске `.bat`: поставь Python с галочкой PATH или впиши путь к нему в начало
+  `start_teamchat.bat` (`TEAMCHAT_PYTHON`).
+- **«Порт занят»**: чат уже запущен, или порт занят другой программой: `start_teamchat.bat --port 8770`.
+- **Агент отвечает ошибкой входа**: войди в его программу заново (таблица выше). Для Claude надёжнее
+  долгоживущий токен: `claude setup-token`, токен одной строкой в `secrets/claude_oauth_token.txt`.
+- **Пустой ответ агента** часто значит исчерпанный лимит подписки.
 
 ## Данные
 
-Переписка хранится в `data/chats/<id>/`: `meta.json`, `messages.jsonl` и `state.json` (id сессий агентов).
-Папка `data/` в git не попадает.
+Переписка: `data/chats/<id>/` (`meta.json`, `messages.jsonl`, `state.json` с id сессий агентов). `data/`,
+`secrets/` и `config.json` в git не попадают. Проверка правил прав: `python test_permissions.py`.
 
-## Лицензия
+---
 
-MIT, см. [LICENSE](LICENSE).
+## English
+
+A local group chat for a developer and AI coding agents (Claude Code, Codex, Kimi Code, Gemini CLI, Qwen Code,
+Grok Build). `@Name` calls an agent, `@all` calls everybody; every agent sees the whole conversation and runs through
+its own official CLI under your own subscription. Python standard library only; the UI is in Russian.
+
+**Quick start**
+
+1. Install Python 3.9+ (Windows: tick "Add python.exe to PATH").
+2. Install and log in to at least one agent CLI (see the table above: `claude auth login`, `codex login`, a Gemini
+   API key, ...).
+3. `git clone https://github.com/Vic40k/teamchat` (or Download ZIP).
+4. Run `start_teamchat.bat` (Windows) or `./start_teamchat.sh` (Mac / Linux). A setup page opens in the browser.
+5. Enter your name and the project folder, pick the agents, press the button: the chat opens. Settings go to
+   `config.json`.
+6. Write `@Claude hi` (or another agent) in the chat.
+
+Agents read the whole project; where they may write is set per chat (own folder, the team folder, the whole project).
+Shell commands are off by default. Keys and tokens live in `secrets/`, chats in `data/`; neither goes to git.
+
+## License
+
+MIT, see [LICENSE](LICENSE).

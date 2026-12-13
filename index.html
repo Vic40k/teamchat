@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Team Chat</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M13 4h14a3 3 0 0 1 3 3v9a3 3 0 0 1-3 3h-1v4l-5-4h-8a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3z' fill='%232e8b57'/%3E%3Cpath d='M5 10h14a3 3 0 0 1 3 3v9a3 3 0 0 1-3 3h-8l-5 4v-4H5a3 3 0 0 1-3-3v-9a3 3 0 0 1 3-3z' fill='%232f6fdb' stroke='%23fff' stroke-width='1.5'/%3E%3Ccircle cx='7.5' cy='17.5' r='1.6' fill='%23fff'/%3E%3Ccircle cx='12' cy='17.5' r='1.6' fill='%23fff'/%3E%3Ccircle cx='16.5' cy='17.5' r='1.6' fill='%23fff'/%3E%3C/svg%3E">
 <style>
   :root { --bg:#f6f6f4; --panel:#fff; --side:#efeee9; --text:#1d1d1b; --muted:#77756f; --line:#e2e0da;
           --me:#e8f0fe; --sys:#fff6db; --accent:#2f6fdb; --err:#c0392b; --ok:#2e8b57; --sel:#dfe8fb; }
@@ -39,6 +40,7 @@
   #settings label { display:flex; gap:6px; align-items:center; }
   #settings input { padding:4px 6px; border:1px solid var(--line); border-radius:5px; background:var(--bg);
                     color:var(--text); font:inherit; width:190px; }
+  #settings input[type=checkbox] { width:auto; padding:0; }
   #settings select { padding:4px 6px; border:1px solid var(--line); border-radius:5px; background:var(--bg);
                      color:var(--text); font:inherit; }
   #settings button { padding:4px 12px; border:0; border-radius:5px; background:var(--accent); color:#fff; cursor:pointer; }
@@ -47,6 +49,12 @@
   .dot { display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:5px; background:var(--muted); }
   .idle .dot { background:var(--ok); } .thinking .dot { background:var(--accent); animation:pulse 1s infinite; }
   .error .dot { background:var(--err); } .off { opacity:.5; }
+  .agent.thinking { cursor:pointer; }
+  .step { font-size:12px; color:var(--text); display:inline-block; max-width:48ch; overflow:hidden;
+          text-overflow:ellipsis; vertical-align:bottom; }
+  #steps { display:none; padding:6px 16px 8px; border-bottom:1px solid var(--line); background:var(--panel);
+           font:12px/1.5 ui-monospace, Consolas, monospace; color:var(--muted); white-space:pre-wrap; max-height:40vh; overflow:auto; }
+  #steps.open { display:block; }
   @keyframes pulse { 50% { opacity:.25; } }
   #log { flex:1; overflow-y:auto; padding:16px; display:flex; flex-direction:column; gap:10px; }
   .empty { color:var(--muted); text-align:center; margin-top:40px; }
@@ -59,6 +67,14 @@
   .body code { background:rgba(127,127,127,.15); padding:0 3px; border-radius:3px; font-family:Consolas, monospace; font-size:13px; }
   .body pre { background:rgba(127,127,127,.12); padding:8px; border-radius:6px; overflow-x:auto; white-space:pre; }
   .mention { color:var(--accent); font-weight:600; }
+  .pics { display:flex; flex-wrap:wrap; gap:8px; margin-top:6px; }
+  .pics img { max-width:320px; max-height:240px; border-radius:6px; border:1px solid var(--line); cursor:zoom-in; background:var(--bg); }
+  #lightbox { display:none; position:fixed; inset:0; background:rgba(0,0,0,.85); z-index:10; cursor:zoom-out;
+              align-items:center; justify-content:center; padding:16px; }
+  #lightbox.open { display:flex; }
+  #lightbox img { max-width:100%; max-height:100%; }
+  #attach { flex:none; padding:0 12px; border:1px solid var(--line); border-radius:6px; background:transparent; color:var(--text); cursor:pointer; font-size:18px; }
+  footer.drop textarea { outline:2px dashed var(--accent); }
   footer { border-top:1px solid var(--line); background:var(--panel); padding:10px 16px; }
   .chips { display:flex; gap:6px; margin-bottom:6px; flex-wrap:wrap; }
   .chips button { border:1px solid var(--line); background:transparent; color:var(--accent); border-radius:12px;
@@ -85,19 +101,23 @@
     <button class="tool" id="gear" title="Модели агентов в этом чате">⚙</button>
     <button class="tool" id="delete" title="Удалить чат">🗑</button>
     <span id="agents"></span></header>
+  <div id="steps"></div>
   <div id="settings"></div>
   <div id="log"></div>
   <footer>
     <div class="chips" id="chips"></div>
     <div class="row">
-      <textarea id="text" placeholder="Сообщение. @Имя вызывает агента, @all — всех."></textarea>
+      <textarea id="text" placeholder="Сообщение. @Имя вызывает агента, @all — команду, @кандидаты — кандидатов."></textarea>
+      <button id="attach" title="Приложить картинку (или вставь Ctrl+V / перетащи в поле)">📎</button>
+      <input type="file" id="file" accept="image/*" multiple hidden>
       <button id="send">Отправить</button>
     </div>
-    <div class="hint">Enter — отправить, Shift+Enter — новая строка. Чаты независимы: агенты в одном чате не видят другие. Агенты читают весь проект; где им можно писать, задаётся в ⚙ (по умолчанию TeamFolder).</div>
+    <div class="hint">Enter — отправить, Shift+Enter — новая строка. Картинку можно вставить Ctrl+V или перетащить. Чаты независимы: агенты в одном чате не видят другие. Агенты читают весь проект; где им можно писать, задаётся в ⚙.</div>
   </footer>
 </main>
+<div id="lightbox"><img alt=""></div>
 <script>
-let chats = [], agents = {}, models = {}, efforts = {}, scopes = {}, human = "Viktor", current = null, lastId = 0;
+let chats = [], agents = {}, candidates = [], active = {}, models = {}, efforts = {}, scopes = {}, human = "", current = null, lastId = 0, view = 0;
 const log = document.getElementById("log"), text = document.getElementById("text");
 
 function store(k, v) { try { v === undefined ? (v = localStorage.getItem(k)) : localStorage.setItem(k, v); } catch (e) { v = null; } return v; }
@@ -109,12 +129,20 @@ function render(s) {
           .replace(/\*\*([^*\n]+)\*\*/g, "<b>$1</b>")
           .replace(/(^|\s)(@[\wа-яё]+)/gi, '$1<span class="mention">$2</span>')).join("");
 }
+// Image paths in a message (pasted pictures, agents' renders): shown under the text.
+const IMG_RE = /(?<![\w/:.\\-])(?:[A-Za-z]:[\\/]|\b[\w.-]+[\\/])[^\s`'"<>|*?]+?\.(?:png|jpe?g|gif|webp|bmp)\b/gi;
+function pics(s) {
+  const paths = [...new Set(s.match(IMG_RE) || [])];
+  return paths.length ? '<div class="pics">' + paths.map(p =>
+    '<img loading="lazy" src="/api/image?path=' + encodeURIComponent(p) + '" title="' + esc(p) +
+    '" onerror="this.remove()">').join("") + "</div>" : "";
+}
 function add(m) {
   const e = log.querySelector(".empty"); if (e) e.remove();
   const d = document.createElement("div");
   d.className = "msg " + (m.kind === "system" ? "system" : m.author === human ? "human" : "agent");
   d.innerHTML = '<div class="meta"><span class="who">' + esc(m.author) + "</span> · " + esc(m.ts) +
-                " · #" + m.id + '</div><div class="body">' + render(m.text) + "</div>";
+                " · #" + m.id + '</div><div class="body">' + render(m.text) + "</div>" + pics(m.text);
   log.appendChild(d);
 }
 function drawChats() {
@@ -133,8 +161,11 @@ function drawChats() {
 }
 function drawChips() {
   const chips = document.getElementById("chips");
-  if (chips.childElementCount) return;
-  ["all"].concat(Object.keys(agents).filter(n => agents[n])).forEach(n => {
+  const on = Object.keys(agents).filter(n => agents[n] && active[n] !== false), key = on.join();
+  if (chips.dataset.key === key) return;
+  chips.dataset.key = key; chips.innerHTML = "";
+  const cand = on.filter(n => candidates.includes(n));
+  ["all"].concat(on.filter(n => !candidates.includes(n)), cand.length ? ["кандидаты"] : [], cand).forEach(n => {
     const b = document.createElement("button");
     b.textContent = "@" + n;
     b.onclick = () => { text.value += (text.value && !/\s$/.test(text.value) ? " " : "") + "@" + n + " "; text.focus(); };
@@ -143,19 +174,22 @@ function drawChips() {
 }
 async function loadChats() {
   const j = await (await fetch("/api/chats")).json();
-  chats = j.chats; agents = j.agents; human = j.human; models = j.models || {}; efforts = j.efforts || {}; scopes = j.write_scopes || {};
+  chats = j.chats; agents = j.agents; candidates = j.candidates || []; active = j.active || {}; human = j.human; models = j.models || {}; efforts = j.efforts || {}; scopes = j.write_scopes || {};
   if (!chats.find(c => c.id === current)) {
     const saved = store("teamchat.current");
     current = chats.find(c => c.id === saved) ? saved : (chats[0] && chats[0].id);
-    lastId = 0; log.innerHTML = "";
+    lastId = 0; log.innerHTML = ""; view++;
   }
   drawChats(); drawChips();
 }
 async function loadMessages() {
   if (!current) return;
-  const chat = current;
+  // Polls overlap (the 2 s timer and the one after sending): two answers can carry the same new
+  // message, so only ids above lastId are drawn, and an answer from before a log reset is dropped.
+  const chat = current, v = view;
   const j = await (await fetch("/api/messages?chat=" + encodeURIComponent(chat) + "&after=" + lastId)).json();
-  if (chat !== current) return;
+  if (chat !== current || v !== view) return;
+  j.messages = j.messages.filter(m => m.id > lastId);
   const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 60;
   if (!lastId && !j.messages.length && !log.childElementCount)
     log.innerHTML = '<div class="empty">Новый чат. Напиши вопрос и позови агентов через @.</div>';
@@ -163,22 +197,33 @@ async function loadMessages() {
   if (j.messages.length && atBottom) log.scrollTop = log.scrollHeight;
   const curChat = chats.find(c => c.id === current);
   document.getElementById("agents").innerHTML = (curChat && scopes[curChat.write] ?
-    '<span class="agent"><span class="model">запись: ' + esc(scopes[curChat.write]) + "</span></span>" : "") +
+    '<span class="agent"><span class="model">запись: ' + esc(scopes[curChat.write]) +
+    (curChat.shell ? ", команды: да" : "") + "</span></span>" : "") +
     Object.keys(agents).map(n => {
-    if (!agents[n]) return '<span class="agent off"><span class="dot"></span>' + n + " (не подключён)</span>";
+    const who = candidates.includes(n) ? n + ' <span class="model">кандидат</span>' : n;
+    if (!agents[n]) return '<span class="agent off"><span class="dot"></span>' + who + " (не подключён)</span>";
+    if (active[n] === false) return "";  // hidden to save space; the checkbox in ⚙ brings it back
     const st = j.status[n];
     const label = st.state === "thinking" ? "думает с " + st.since.slice(11) : st.state === "error" ? "ошибка" : "свободен";
     const cur = chats.find(c => c.id === current), m = cur && cur.models[n], e = cur && cur.efforts[n];
-    return '<span class="agent ' + st.state + '"><span class="dot"></span>' + n + " — " + label +
+    const step = st.state === "thinking" && st.step ?
+      ' <span class="step">· шаг ' + st.n + ": " + esc(st.step) + "</span>" : "";
+    return '<span class="agent ' + st.state + '" data-agent-status="' + n + '" title="' +
+           esc((st.recent || []).join("\n") || "") + '"><span class="dot"></span>' + who + " — " + label + step +
            ' <span class="model">(' + esc(m || "модель по умолчанию") + (e ? ", " + esc(e) : "") + ")</span></span>";
   }).join("");
+  // Click on a thinking agent: its recent steps under the header (refreshed on every poll).
+  const panel = document.getElementById("steps"), shown = panel.dataset.agent;
+  if (shown && j.status[shown] && j.status[shown].state === "thinking")
+    panel.textContent = shown + ", последние шаги:\n" + (j.status[shown].recent || []).join("\n");
+  else { panel.classList.remove("open"); panel.dataset.agent = ""; }
 }
 async function poll() {
   try { await loadChats(); await loadMessages(); }
   catch (e) { document.getElementById("agents").textContent = "сервер не отвечает"; }
 }
 async function select(id) {
-  current = id; lastId = 0; log.innerHTML = ""; store("teamchat.current", id); settings.classList.remove("open");
+  current = id; lastId = 0; log.innerHTML = ""; view++; store("teamchat.current", id); settings.classList.remove("open");
   drawChats(); await loadMessages(); log.scrollTop = log.scrollHeight; text.focus();
 }
 async function post(url, body) {
@@ -208,7 +253,8 @@ const settings = document.getElementById("settings");
 function drawSettings() {
   const cur = chats.find(c => c.id === current); if (!cur) return;
   settings.innerHTML = Object.keys(models).map(n =>
-    '<label>' + n + ' <input data-agent="' + n + '" list="models-' + n + '" placeholder="по умолчанию" value="' +
+    '<label><input type="checkbox" data-active="' + n + '" title="Активен во всех чатах"' +
+    (active[n] !== false ? " checked" : "") + '> ' + n + ' <input data-agent="' + n + '" list="models-' + n + '" placeholder="по умолчанию" value="' +
     esc(cur.models[n] || "") + '"><datalist id="models-' + n + '">' +
     models[n].map(m => '<option value="' + esc(m) + '">').join("") + "</datalist>" +
     '<select data-effort="' + n + '" title="Глубина рассуждений"><option value="">глубина: по умолчанию</option>' +
@@ -217,17 +263,30 @@ function drawSettings() {
     '<label>Запись агентов <select data-write title="Где агенты этого чата могут менять файлы">' +
     Object.keys(scopes).map(k => '<option value="' + k + '"' + (cur.write === k ? " selected" : "") + ">" +
                                   esc(scopes[k]) + "</option>").join("") + "</select></label>" +
-    '<button id="save-models">Сохранить</button><span class="model">Пусто = как по умолчанию у агента. Действует только в этом чате.</span>';
+    '<label title="Команды для всех агентов: скрипты, git. Без песочницы, команды не ограничены папкой записи (Codex без этой галочки работает в своей песочнице, git там только на чтение).">' +
+    '<input type="checkbox" data-shell' + (cur.shell ? " checked" : "") + '> Команды (shell)</label>' +
+    '<button id="save-models">Сохранить</button><span class="model">Галочка у имени: агент активен, действует во всех чатах. Остальное только в этом чате, пусто = как по умолчанию у агента.</span>';
   document.getElementById("save-models").onclick = async () => {
-    const m = {}, e = {};
+    const m = {}, e = {}, a = {};
+    settings.querySelectorAll("input[data-active]").forEach(i => a[i.dataset.active] = i.checked);
     settings.querySelectorAll("input[data-agent]").forEach(i => m[i.dataset.agent] = i.value.trim());
     settings.querySelectorAll("select[data-effort]").forEach(s => e[s.dataset.effort] = s.value);
     const w = settings.querySelector("select[data-write]");
-    const r = await post("/api/chats/models", {id: current, models: m, efforts: e, write: w ? w.value : null});
+    const sh = settings.querySelector("input[data-shell]");
+    const r = await post("/api/chats/models", {id: current, models: m, efforts: e, write: w ? w.value : null,
+                                               shell: sh ? sh.checked : null, active: a});
     if (r.error) return alert(r.error);
     settings.classList.remove("open"); await poll();
   };
 }
+document.getElementById("agents").addEventListener("click", ev => {
+  const a = ev.target.closest("[data-agent-status]"), panel = document.getElementById("steps");
+  if (!a || !a.classList.contains("thinking")) return;
+  const same = panel.dataset.agent === a.dataset.agentStatus && panel.classList.contains("open");
+  panel.dataset.agent = same ? "" : a.dataset.agentStatus;
+  panel.classList.toggle("open", !same);
+  if (!same) poll();
+});
 document.getElementById("gear").onclick = () => {
   if (settings.classList.toggle("open")) drawSettings();
 };
@@ -240,6 +299,36 @@ async function send() {
   log.scrollTop = log.scrollHeight;
 }
 document.getElementById("send").onclick = send;
+// Pictures: paste, drop or 📎 upload the file into the chat folder and put its path into the message.
+async function upload(files) {
+  for (const f of files) {
+    if (!f.type.startsWith("image/") || !current) continue;
+    const r = await (await fetch("/api/upload?chat=" + encodeURIComponent(current),
+                                 {method:"POST", headers:{"Content-Type": f.type}, body:f})).json();
+    if (r.error) { alert(r.error); continue; }
+    const at = text.selectionStart, before = text.value.slice(0, at);
+    const ins = (before && !before.endsWith("\n") ? "\n" : "") + r.path + "\n";
+    text.value = before + ins + text.value.slice(text.selectionEnd);
+    text.selectionStart = text.selectionEnd = at + ins.length;
+  }
+  text.focus();
+}
+text.addEventListener("paste", e => {
+  const files = [...(e.clipboardData || {}).files || []].filter(f => f.type.startsWith("image/"));
+  if (files.length) { e.preventDefault(); upload(files); }
+});
+const footer = document.querySelector("footer");
+footer.addEventListener("dragover", e => { e.preventDefault(); footer.classList.add("drop"); });
+footer.addEventListener("dragleave", () => footer.classList.remove("drop"));
+footer.addEventListener("drop", e => { e.preventDefault(); footer.classList.remove("drop"); upload([...e.dataTransfer.files]); });
+document.getElementById("attach").onclick = () => document.getElementById("file").click();
+document.getElementById("file").onchange = e => { upload([...e.target.files]); e.target.value = ""; };
+const lightbox = document.getElementById("lightbox");
+log.addEventListener("click", e => {
+  if (e.target.matches(".pics img")) { lightbox.querySelector("img").src = e.target.src; lightbox.classList.add("open"); }
+});
+lightbox.onclick = () => lightbox.classList.remove("open");
+document.addEventListener("keydown", e => { if (e.key === "Escape") lightbox.classList.remove("open"); });
 // Enter sends, Shift+Enter is a new line (the textarea's default).
 text.addEventListener("keydown", e => {
   if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
