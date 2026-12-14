@@ -157,6 +157,10 @@ IMAGE_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
 IMAGE_PATH = re.compile(r"(?<![\w/:.\\-])(?:[A-Za-z]:[\\/]|\b[\w.-]+[\\/])"
                         r"[^\s`'\"<>|*?]+?\.(?:png|jpe?g|gif|webp|bmp)\b", re.I)
 MAX_UPLOAD = 25 * 1024 * 1024
+# The CLIs delete old sessions by themselves (Claude Code after 30 days by default). Their words for a missing
+# session: Claude, Codex, Kimi, Gemini, Qwen (measured 2026-12-14). The chat then starts a new session.
+SESSION_LOST = re.compile(r"No conversation found with session ID|no rollout found for thread|Unknown sessionId"
+                          r"|Invalid session identifier|Resource not found: session:", re.I)
 
 
 def now_ts():
@@ -402,7 +406,7 @@ def run_claude(agent, prompt, session_id, project, timeout, model="", effort="",
     if out.get("is_error"):
         status = out.get("api_error_status")
         head = f"API {status}: " if status else ""
-        raise RuntimeError(hide(head + str(out.get("result") or out)[:1500]))
+        raise RuntimeError(hide(head + str(out.get("result") or "; ".join(map(str, out.get("errors") or [])) or out)[:1500]))
     return out.get("result", "").strip(), out.get("session_id") or session_id
 
 
@@ -1030,12 +1034,18 @@ class Room:
             new = [m for m in self.store.after(seen) if m["author"] != name]
             if not new:
                 continue
-            if not session:
-                new = new[-self.cfg["first_context"]:]
             hop = 1 + max((m["hop"] for m in new if name in self.hub.mentions(m["text"])), default=0)
             last_id = new[-1]["id"]
+            if not session:  # a new session knows nothing: the recent history, the agent's own answers included
+                new = self.store.after(0)[-self.cfg["first_context"]:]
             lines = [f"[{m['id']}] {m['author']} ({m['ts']}): {m['text']}" for m in new]
-            prompt = f"Сейчас {tz_now()}.\n\n" + "\n\n".join(lines)
+            prompt = f"Сейчас {tz_now()}.\n\n"
+            if not session and new[0]["id"] > 1:  # the older part stays on disk, read only when needed
+                prompt += (f"(Ниже последние сообщения, с №{new[0]['id']}. Более ранние, №1-{new[0]['id'] - 1}, лежат в файле "
+                           f"{self.store.messages_path.replace(os.sep, '/')}: одна строка JSON = одно сообщение, поля id, ts, "
+                           "author, text. Не читай его целиком без нужды: ищи по слову или номеру, когда для ответа "
+                           "не хватает прошлого разговора. Файл не меняй.)\n\n")
+            prompt += "\n\n".join(lines)
             if any(IMAGE_PATH.search(m["text"]) for m in new):
                 prompt += "\n\n(В сообщениях выше есть картинки: открой эти файлы, чтобы их увидеть.)"
             if not session:
@@ -1081,6 +1091,13 @@ class Room:
                 self.store.add("system", f"{name}: нет ответа за {self.cfg['timeout_s']} с, вызов прерван.",
                                hop, kind="system")
             except Exception as e:  # noqa: BLE001 - every failure goes into the chat
+                if session and SESSION_LOST.search(str(e)):
+                    # Once: the next round has no session id, so it cannot come back here.
+                    self.store.set_agent_state(name, session_id=None)
+                    self.store.add("system", f"{name}: прежняя сессия уже удалена (программа агента чистит старые). "
+                                   "Начинаю новую, последние сообщения чата ей переданы.", hop, kind="system")
+                    self.pending[name].set()
+                    continue
                 self.status[name] = {"state": "error", "since": now_ts()}
                 self.store.add("system", f"{name}: ошибка: {e}", hop, kind="system")
 
