@@ -23,6 +23,7 @@ import tempfile
 import threading
 import time
 import urllib.parse
+import urllib.request
 import uuid
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -62,14 +63,13 @@ DEFAULT_CONFIG = {
     "default_shell": False,
     "agents": {
         # own_dir: the only folder the agent may write (relative to project_dir).
-        # models: choices offered per chat ("" = the CLI's own default). Codex reads its
-        # list from ~/.codex/models_cache.json when none is given here.
+        # models: choices offered per chat ("" = the CLI's own default). Without a list here the chat asks
+        # the agent's own sources: Claude ~/.claude.json, Codex ~/.codex/models_cache.json, Kimi its config.toml,
+        # Gemini the API with the key (cached a day), Grok ~/.grok/models_cache.json.
         "Claude": {"kind": "claude", "enabled": True, "aliases": ["claude", "клод"], "exe": "",
                    "own_dir": "TeamChat/Claude",
                    # `claude setup-token` saved here (relative to this folder); no file = the CLI's own login.
                    "token_file": "secrets/claude_oauth_token.txt",
-                   "models": ["opus", "sonnet", "haiku", "claude-fable-5-1", "claude-opus-5-5",
-                              "claude-sonnet-5-5", "claude-haiku-5-5"],
                    "efforts": ["low", "medium", "high", "xhigh", "max"]},
         "Codex": {"kind": "codex", "enabled": True, "aliases": ["codex", "кодекс"], "exe": "",
                   "own_dir": "TeamChat/Codex"},
@@ -81,9 +81,7 @@ DEFAULT_CONFIG = {
         "Gemini": {"kind": "gemini", "enabled": True,
                    "aliases": ["gemini", "гемини", "джемини", "джем"], "exe": "",
                    "own_dir": "TeamChat/Gemini",
-                   "api_key_file": "secrets/gemini_api_key.txt",
-                   "models": ["auto", "gemini-3.1-pro-preview", "gemini-3.8-flash", "gemini-3.5-flash",
-                              "gemini-2.5-pro"]},
+                   "api_key_file": "secrets/gemini_api_key.txt"},
         # "candidate": True = on trial: not in @all (@candidates calls them), writes at most to its own folder.
         # "active": False = frozen: stays listed, does not answer. Switched in ⚙ (data/active.json wins).
         # Grok Build CLI (`grok -p`, streaming-json); models from ~/.grok/models_cache.json.
@@ -749,6 +747,71 @@ def run_acp(name, cmd, own, env, may_run, prompt, session_id, timeout, progress,
             p.kill()
 
 
+CLAUDE_FALLBACK = ["opus", "sonnet", "haiku"]
+GEMINI_FALLBACK = ["auto", "gemini-3.1-pro-preview", "gemini-3.8-flash", "gemini-2.5-pro"]
+# Not chat models: speech, pictures, music, live audio, agents (the API lists them all).
+GEMINI_SKIP = re.compile(r"tts|image|banana|transcribe|robotics|computer-use|live|omni|customtools|antigravity|research", re.I)
+
+
+def version_key(name):
+    """Newest first: compares the numbers in a model id (gemini-4-neon > gemini-3.8-flash)."""
+    nums = [-int(x) for x in re.findall(r"\d+", name)][:4]
+    return tuple(nums + [0] * (4 - len(nums))), name
+
+
+def claude_models():
+    """Aliases, then the Claude 5+ ids Claude Code knows (its own cache in ~/.claude.json, refreshed by the CLI)."""
+    try:
+        with open(os.path.join(os.path.expanduser("~"), ".claude.json"), encoding="utf-8") as f:
+            known = json.load(f).get("additionalModelCostsCache") or {}
+    except (OSError, ValueError):
+        known = {}
+    ids = [k for k in known if re.fullmatch(r"claude-[a-z]+-\d+(-\d+)?", k) and int(re.findall(r"\d+", k)[0]) >= 5]
+    families = ["fable", "opus", "sonnet", "haiku"]
+    family = lambda k: families.index(k.split("-")[1]) if k.split("-")[1] in families else len(families)  # noqa: E731
+    return CLAUDE_FALLBACK + sorted(ids, key=lambda k: (family(k), version_key(k))) if ids else list(CLAUDE_FALLBACK)
+
+
+_gemini_fetch = threading.Lock()
+
+
+def gemini_models(agent):
+    """"auto" and the chat models the Gemini API offers this key: a day-old cache in data/, refreshed in the
+    background so the page never waits; the built-in list until the first answer."""
+    cache = os.path.join(DATA, "gemini_models.json")
+    try:
+        with open(cache, encoding="utf-8") as f:
+            saved = json.load(f)
+    except (OSError, ValueError):
+        saved = {}
+    if time.time() - saved.get("fetched", 0) > 86400 and _gemini_fetch.acquire(blocking=False):
+        def fetch():
+            try:
+                try:
+                    with open(secret_path(agent.get("api_key_file", "")), encoding="utf-8-sig") as f:
+                        key = f.read().strip()
+                except OSError:
+                    key = ""
+                key = key or os.environ.get("GEMINI_API_KEY", "")
+                if not key:
+                    return
+                req = urllib.request.Request("https://generativelanguage.googleapis.com/v1beta/models?pageSize=500",
+                                             headers={"x-goog-api-key": key})
+                with urllib.request.urlopen(req, timeout=20) as r:
+                    models = json.load(r).get("models", [])
+                names = [m["name"].split("/")[-1] for m in models
+                         if "generateContent" in m.get("supportedGenerationMethods", [])]
+                names = [n for n in names if n.startswith("gemini-") and not GEMINI_SKIP.search(n)]
+                os.makedirs(DATA, exist_ok=True)
+                write_json(cache, {"fetched": time.time(), "models": ["auto"] + sorted(names, key=version_key)})
+            except Exception:  # noqa: BLE001 - no network or a bad key: keep the old list, try again later
+                pass
+            finally:
+                _gemini_fetch.release()
+        threading.Thread(target=fetch, daemon=True).start()
+    return saved.get("models") or list(GEMINI_FALLBACK)
+
+
 def kimi_models():
     # Model aliases from Kimi Code's own config (shared with the Kimi Code app).
     try:
@@ -950,6 +1013,10 @@ def model_choices(agent):
         return kimi_models()
     if agent.get("kind") == "grok":
         return list(grok_cache())
+    if agent.get("kind") == "claude":
+        return claude_models()
+    if agent.get("kind") == "gemini":
+        return gemini_models(agent)
     return []
 
 
