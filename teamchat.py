@@ -54,7 +54,10 @@ DEFAULT_CONFIG = {
     # number of agent replies in all (one message may call several agents, so width matters too).
     "max_hops": 6,
     "max_replies": 15,
+    # An agent call ends after timeout_s seconds of silence (no step, no output line) or after
+    # max_run_s seconds in all; a working agent prints a line per step.
     "timeout_s": 900,
+    "max_run_s": 7200,
     # Messages handed to an agent that joins with an empty session.
     "first_context": 40,
     # Where agents may write in a new chat: "own" (own_dir), "team" (team_dir), "project".
@@ -296,13 +299,46 @@ def unwrap_shell(command):
     return cmd[1:-1] if len(cmd) > 1 and cmd[0] == cmd[-1] == '"' else cmd
 
 
+class AgentTimeout(subprocess.TimeoutExpired):
+    """A call cut by the chat: silent=True after `idle` seconds without a line from the agent,
+    False when the whole call passed `total` seconds."""
+
+    def __init__(self, cmd, seconds, silent):
+        super().__init__(cmd, seconds)
+        self.silent = silent
+
+
+class Watch:
+    """Time limits of one agent call. timeout is (idle, total) seconds or one number for both.
+    An agent at work prints a line per step, so only silence or the overall cap ends a call
+    (a plain 900 s cap cut Claude mid-task while it was working, 2026-12-26)."""
+
+    def __init__(self, timeout):
+        self.idle, self.total = timeout if isinstance(timeout, (tuple, list)) else (timeout, timeout)
+        self.start = self.last = time.time()
+
+    def touch(self):
+        self.last = time.time()
+
+    def left(self):
+        """Seconds until a limit; <= 0 when one is passed."""
+        now = time.time()
+        return min(self.last + self.idle, self.start + self.total) - now
+
+    def expired(self, cmd):
+        silent = time.time() < self.start + self.total
+        return AgentTimeout(cmd, self.idle if silent else self.total, silent)
+
+
 def stream_process(cmd, stdin_text, cwd, timeout, on_line, env=None):
     """Run cmd, feed stdin_text, call on_line for every stdout line as it arrives.
 
-    Returns (stdout, stderr); raises subprocess.TimeoutExpired after `timeout` seconds."""
+    Returns (stdout, stderr); raises AgentTimeout after `timeout` (see Watch)."""
     p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                          text=True, encoding="utf-8", errors="replace", cwd=cwd, env=env or child_env())
     out, err, killed = [], [], []
+    watch = Watch(timeout)
+    finished = threading.Event()
 
     def feed():
         try:
@@ -311,16 +347,24 @@ def stream_process(cmd, stdin_text, cwd, timeout, on_line, env=None):
         except OSError:
             pass
 
-    def kill():
-        killed.append(True)
-        p.kill()
+    def read_err():
+        for line in p.stderr:
+            err.append(line)
+            watch.touch()
+
+    def guard():
+        while not finished.wait(min(max(watch.left(), 0.05), 1.0)):
+            if watch.left() <= 0:
+                killed.append(watch.expired(cmd[0]))
+                p.kill()
+                return
 
     threading.Thread(target=feed, daemon=True).start()
-    threading.Thread(target=lambda: err.extend(p.stderr), daemon=True).start()
-    timer = threading.Timer(timeout, kill)
-    timer.start()
+    threading.Thread(target=read_err, daemon=True).start()
+    threading.Thread(target=guard, daemon=True).start()
     try:
         for line in p.stdout:
+            watch.touch()
             out.append(line)
             try:
                 on_line(line)
@@ -328,9 +372,9 @@ def stream_process(cmd, stdin_text, cwd, timeout, on_line, env=None):
                 pass
         p.wait()
     finally:
-        timer.cancel()
+        finished.set()
     if killed:
-        raise subprocess.TimeoutExpired(cmd[0], timeout)
+        raise killed[0]
     return "".join(out), "".join(err)
 
 
@@ -622,6 +666,7 @@ def run_acp(name, cmd, own, env, may_run, prompt, session_id, timeout, progress,
 
     def reader():
         for line in p.stdout:
+            watch.touch()  # any message, an update or a permission request, means the agent is alive
             try:
                 m = json.loads(line)
             except ValueError:
@@ -683,7 +728,7 @@ def run_acp(name, cmd, own, env, may_run, prompt, session_id, timeout, progress,
             done.notify_all()
 
     next_id = [0]
-    deadline = time.time() + timeout
+    watch = Watch(timeout)
 
     def call(method, params):
         next_id[0] += 1
@@ -691,10 +736,10 @@ def run_acp(name, cmd, own, env, may_run, prompt, session_id, timeout, progress,
         send({"jsonrpc": "2.0", "id": rid, "method": method, "params": params})
         with lock:
             while rid not in replies and "eof" not in replies:
-                left = deadline - time.time()
+                left = watch.left()
                 if left <= 0:
-                    raise subprocess.TimeoutExpired(cmd[0], timeout)
-                done.wait(left)
+                    raise watch.expired(cmd[0])
+                done.wait(min(left, 1.0))  # the reader moves the idle limit without notifying
             r = replies.get(rid)
         if r is None:
             raise RuntimeError(f"{name} завершился: " + "".join(stderr).strip()[-1500:])
@@ -739,6 +784,9 @@ def run_acp(name, cmd, own, env, may_run, prompt, session_id, timeout, progress,
             # Kimi reports an exhausted quota over ACP only as an empty end_turn (measured 2026-11-09).
             raise RuntimeError(f"пустой ответ (stopReason: {r.get('stopReason')}), возможно, исчерпан лимит")
         return text, session_id
+    except subprocess.TimeoutExpired:
+        p.kill()  # cut by a limit: the agent is still busy, waiting for it to close gains nothing
+        raise
     finally:
         try:
             p.stdin.close()
@@ -1147,16 +1195,20 @@ class Room:
                 extra["on_reject"] = lambda tool_call, why, name=name, hop=hop: self.report_reject(name, tool_call, why, hop)
             try:
                 text, session = runner(agent, prompt, session, self.cfg["project_dir"],
-                                       self.cfg["timeout_s"], model, effort,
+                                       (self.cfg["timeout_s"], self.cfg["max_run_s"]), model, effort,
                                        write_dir(agent, self.write_scope(), self.cfg), self.shell(),
                                        progress, **extra)
                 self.store.set_agent_state(name, session_id=session, last_seen=last_id)
                 self.status[name] = {"state": "idle", "since": now_ts()}
                 self.post(name, text, hop)
-            except subprocess.TimeoutExpired:
+            except subprocess.TimeoutExpired as e:
                 self.status[name] = {"state": "error", "since": now_ts()}
-                self.store.add("system", f"{name}: нет ответа за {self.cfg['timeout_s']} с, вызов прерван.",
-                               hop, kind="system")
+                if getattr(e, "silent", True):
+                    why = f"агент молчал {round(e.timeout / 60)} мин (ни шага, ни строки)"
+                else:
+                    why = f"вызов шёл дольше {round(e.timeout / 60)} мин (max_run_s)"
+                self.store.add("system", f"{name}: {why}, вызов прерван. Сессия сохранена: "
+                               f"«@{name} продолжай» вернёт его к задаче.", hop, kind="system")
             except Exception as e:  # noqa: BLE001 - every failure goes into the chat
                 if session and SESSION_LOST.search(str(e)):
                     # Once: the next round has no session id, so it cannot come back here.

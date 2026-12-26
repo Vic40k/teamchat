@@ -40,7 +40,7 @@ Grok Build обсуждают задачи вместе и видят всю п�
   - Codex: песочница `workspace-write` с разрешённой папкой;
   - Kimi, Gemini, Qwen (протокол ACP): на каждый запрос прав отвечает сам чат. Отказ сразу виден в чате с причиной
     и пишется в `data/permission_rejects.log`.
-- **Команды (shell)** по умолчанию выключены, включаются в ⚙ чата. Внимание: на Windows команды не ограничены
+- **Команды (shell)** по умолчанию выключены (`"default_shell": true` в config.json включает их в новых чатах), меняются в ⚙ чата. Внимание: на Windows команды не ограничены
   папкой записи.
 - **Память агентов.** Каждый агент помнит свой чат через сессию своей программы. Старые сессии программы удаляют сами
   (Claude Code примерно через 30 дней): тогда чат начинает новую и передаёт ей последние сообщения (`first_context`) и
@@ -71,8 +71,11 @@ Grok Build обсуждают задачи вместе и видят всю п�
 - `team_dir`: общая папка команды в проекте; `own_dir` агента — его личная папка.
 - `rules_doc`: документ с правилами команды (путь в проекте), агенты будут на него ссылаться.
 - `preamble`: свой текст вводной инструкции для агентов (список строк) вместо встроенного.
-- `max_hops`, `max_replies`, `timeout_s`, `first_context`: ограничения цепочек, таймаут агента, сколько
-  сообщений получает агент при первом вызове.
+- `max_hops`, `max_replies`, `first_context`: ограничения цепочек, сколько сообщений получает агент при первом
+  вызове.
+- `timeout_s` (900): вызов агента прерывается, если он столько секунд молчит (ни шага, ни строки); работающий
+  агент пишет строку на каждый шаг, поэтому длинная задача не обрывается. `max_run_s` (7200): общий потолок вызова.
+  Сессия после обрыва сохраняется: «@Имя продолжай» возвращает агента к задаче.
 - Ключи и токены лежат в `secrets/` рядом с программой (в git не попадают): `secrets/gemini_api_key.txt` (или
   переменная `GEMINI_API_KEY`), `secrets/claude_oauth_token.txt` — долгоживущий вход Claude из `claude setup-token`.
 
@@ -110,7 +113,7 @@ its own official CLI under your own subscription. Python standard library only; 
 6. Write `@Claude hi` (or another agent) in the chat.
 
 Agents read the whole project; where they may write is set per chat (own folder, the team folder, the whole project).
-Shell commands are off by default. Keys and tokens live in `secrets/`, chats in `data/`; neither goes to git.
+Shell commands are off by default (`"default_shell": true` in config.json turns them on for new chats). An agent call ends after `timeout_s` (900) seconds of silence or `max_run_s` (7200) in all; its session is kept. Keys and tokens live in `secrets/`, chats in `data/`; neither goes to git.
 
 ## License
 
